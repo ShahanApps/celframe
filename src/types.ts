@@ -111,6 +111,11 @@ export interface VideoClipAsset {
     generatedAt: number;
   };
   thumbnailUrl: string;
+  mediaKind?: "frames" | "video";
+  videoUrl?: string;
+  videoWidth?: number;
+  videoHeight?: number;
+  linkedAudioAssetId?: string;
 }
 
 export interface ColorGrade {

@@ -475,6 +475,82 @@ export const Inspector: React.FC<InspectorProps> = ({
                   />
                 </div>
 
+                {/* Transform / Picture-in-Picture */}
+                <div className="border-t border-white/[0.08] pt-4 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-medium text-[#D1D5DB]">Transform</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateVideoClip(selectedVideo.id, { scale: 1, offsetX: 0, offsetY: 0 }, true)
+                      }
+                      className="inline-flex items-center gap-1 text-[11px] text-[#6B7280] hover:text-[#E5E7EB]"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      <span>Reset</span>
+                    </button>
+                  </div>
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="text-[#9CA3AF]">Scale</span>
+                      <span className="font-mono tabular-nums text-[#D1D5DB]">
+                        {Math.round(selectedVideo.scale * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.25}
+                      max={2}
+                      step={0.05}
+                      value={selectedVideo.scale}
+                      onChange={(e) =>
+                        onUpdateVideoClip(selectedVideo.id, { scale: Number(e.target.value) }, false)
+                      }
+                      className="studio-slider w-full"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="text-[#9CA3AF]">Pos X</span>
+                        <span className="font-mono tabular-nums text-[#D1D5DB]">
+                          {Math.round(selectedVideo.offsetX * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={-0.5}
+                        max={0.5}
+                        step={0.02}
+                        value={selectedVideo.offsetX}
+                        onChange={(e) =>
+                          onUpdateVideoClip(selectedVideo.id, { offsetX: Number(e.target.value) }, false)
+                        }
+                        className="studio-slider w-full"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="text-[#9CA3AF]">Pos Y</span>
+                        <span className="font-mono tabular-nums text-[#D1D5DB]">
+                          {Math.round(selectedVideo.offsetY * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={-0.5}
+                        max={0.5}
+                        step={0.02}
+                        value={selectedVideo.offsetY}
+                        onChange={(e) =>
+                          onUpdateVideoClip(selectedVideo.id, { offsetY: Number(e.target.value) }, false)
+                        }
+                        className="studio-slider w-full"
+                      />
+                    </div>
+                  </div>
+                </div>
+
                 {/* Color Grading */}
                 <div className="border-t border-white/[0.08] pt-4 space-y-3">
                   <div className="flex items-center justify-between">
@@ -537,6 +613,14 @@ export const Inspector: React.FC<InspectorProps> = ({
             )}
 
             {videoTab === "interpolate" && (
+              selectedAsset.mediaKind === "video" ? (
+                <div className="space-y-3 rounded-md bg-[#171A20] border border-white/[0.08] p-3.5 text-xs text-[#9CA3AF] leading-relaxed">
+                  <div className="text-[#F3F4F6] font-medium">Native video clip</div>
+                  <p>
+                    This imported video ({selectedAsset.videoWidth || "—"}×{selectedAsset.videoHeight || "—"}, {selectedAsset.duration}s) plays directly at its native frame rate. Frame interpolation is available for generated frame-by-frame clips.
+                  </p>
+                </div>
+              ) : (
               <div className="space-y-4">
                 <p className="text-xs text-[#9CA3AF] leading-relaxed">
                   Synthesize smooth in-between frames directly from this clip&apos;s {selectedAsset.originalFrames.length} static keyframes using local optical flow.
@@ -702,25 +786,30 @@ export const Inspector: React.FC<InspectorProps> = ({
                   </div>
                 ) : null}
               </div>
+              )
             )}
 
             {videoTab === "frames" && (
               <div className="space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] text-[#9CA3AF]">
-                    {selectedAsset.originalFrames.length} Keyframes
+                    {selectedAsset.mediaKind === "video"
+                      ? `${selectedAsset.originalFrames.length} Filmstrip Thumbnails`
+                      : `${selectedAsset.originalFrames.length} Keyframes`}
                   </span>
-                  <select
-                    value={regenModel}
-                    onChange={(e) => setRegenModel(e.target.value as FreeModelId)}
-                    className="rounded bg-[#171A20] border border-white/[0.1] px-2 py-1 text-[11px] text-[#D1D5DB]"
-                  >
-                    {FREE_MODEL_LIST.map((m) => (
-                      <option key={m.id} value={m.id} className="bg-[#171A20]">
-                        {m.shortName}
-                      </option>
-                    ))}
-                  </select>
+                  {selectedAsset.mediaKind !== "video" && (
+                    <select
+                      value={regenModel}
+                      onChange={(e) => setRegenModel(e.target.value as FreeModelId)}
+                      className="rounded bg-[#171A20] border border-white/[0.1] px-2 py-1 text-[11px] text-[#D1D5DB]"
+                    >
+                      {FREE_MODEL_LIST.map((m) => (
+                        <option key={m.id} value={m.id} className="bg-[#171A20]">
+                          {m.shortName}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                 </div>
                 {interpError && (
                   <div className="text-[11px] text-red-300 bg-red-500/10 border border-red-500/30 rounded px-2.5 py-2">
@@ -741,33 +830,35 @@ export const Inspector: React.FC<InspectorProps> = ({
                       />
                       <div className="flex-1 min-w-0">
                         <div className="text-[11px] font-medium text-[#F3F4F6] truncate">
-                          K{idx + 1}. {f.title}
+                          {selectedAsset.mediaKind === "video" ? f.title : `K${idx + 1}. ${f.title}`}
                         </div>
-                        <div className="flex items-center gap-2 mt-1">
-                          <button
-                            type="button"
-                            onClick={() => handleRegenerateFrame(idx)}
-                            disabled={regenFrameIdx !== null}
-                            className="inline-flex items-center gap-1 text-[10px] text-[#FB923C] hover:text-[#FDBA74] disabled:opacity-40"
-                          >
-                            {regenFrameIdx === idx ? (
-                              <Loader2 className="w-2.5 h-2.5 animate-spin" />
-                            ) : (
-                              <RefreshCw className="w-2.5 h-2.5" />
-                            )}
-                            <span>Regenerate</span>
-                          </button>
-                          {selectedAsset.originalFrames.length > 1 && (
+                        {selectedAsset.mediaKind !== "video" && (
+                          <div className="flex items-center gap-2 mt-1">
                             <button
                               type="button"
-                              onClick={() => handleDeleteFrame(idx)}
-                              aria-label={`Remove frame ${idx + 1}`}
-                              className="text-[10px] text-[#6B7280] hover:text-red-400"
+                              onClick={() => handleRegenerateFrame(idx)}
+                              disabled={regenFrameIdx !== null}
+                              className="inline-flex items-center gap-1 text-[10px] text-[#FB923C] hover:text-[#FDBA74] disabled:opacity-40"
                             >
-                              <Trash2 className="w-2.5 h-2.5" />
+                              {regenFrameIdx === idx ? (
+                                <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                              ) : (
+                                <RefreshCw className="w-2.5 h-2.5" />
+                              )}
+                              <span>Regenerate</span>
                             </button>
-                          )}
-                        </div>
+                            {selectedAsset.originalFrames.length > 1 && (
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteFrame(idx)}
+                                aria-label={`Remove frame ${idx + 1}`}
+                                className="text-[10px] text-[#6B7280] hover:text-red-400"
+                              >
+                                <Trash2 className="w-2.5 h-2.5" />
+                              </button>
+                            )}
+                          </div>
+                        )}
                       </div>
                     </div>
                   ))}

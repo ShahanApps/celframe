@@ -1,14 +1,15 @@
 import React, { useRef, useState } from "react";
-import { Film, Plus, Trash2, Upload } from "lucide-react";
-import type { VideoClipAsset } from "../types";
+import { Film, Loader2, Plus, Trash2, Upload, Video } from "lucide-react";
+import type { AudioAsset, VideoClipAsset } from "../types";
 import { createId } from "../types";
 import { fileToDataUrl } from "../lib/svgRasterizer";
+import { importVideoFileToAsset } from "../lib/videoImport";
 
 interface LibraryViewProps {
   clips: VideoClipAsset[];
   onAddToTimeline: (clip: VideoClipAsset) => void;
   onDeleteClip: (clipId: string) => void;
-  onUploadClip: (clip: VideoClipAsset) => void;
+  onUploadClip: (clip: VideoClipAsset, extractedAudio?: AudioAsset) => void;
   onOpenGenerator: () => void;
 }
 
@@ -22,7 +23,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const [hoveredClipId, setHoveredClipId] = useState<string | null>(null);
   const [hoverProgress, setHoverProgress] = useState(0);
   const [filter, setFilter] = useState<"all" | "generated" | "interpolated" | "uploaded">("all");
+  const [importingVideo, setImportingVideo] = useState(false);
+  const [videoError, setVideoError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const videoInputRef = useRef<HTMLInputElement | null>(null);
 
   const filtered = clips.filter((c) => {
     if (filter === "all") return true;
@@ -61,6 +65,22 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     });
   };
 
+  const handleUploadVideos = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    setVideoError(null);
+    setImportingVideo(true);
+    try {
+      for (const file of Array.from(files)) {
+        const { clip, audioAsset } = await importVideoFileToAsset(file);
+        onUploadClip(clip, audioAsset);
+      }
+    } catch (err) {
+      setVideoError(err instanceof Error ? err.message : "Could not import video file.");
+    } finally {
+      setImportingVideo(false);
+    }
+  };
+
   return (
     <div className="flex-1 overflow-y-auto bg-[#0B0C0E]">
       <div className="max-w-[1400px] mx-auto px-6 py-8 space-y-6">
@@ -70,10 +90,21 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               Clip Library
             </h1>
             <p className="mt-1 text-sm text-[#9CA3AF]">
-              Hover any clip to scrub its frames. Add clips directly to your timeline or import local images as a sequence.
+              Hover any clip to scrub its frames. Import local videos or images, or generate new sequences.
             </p>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <input
+              ref={videoInputRef}
+              type="file"
+              accept="video/*,.mp4,.webm,.mov,.m4v"
+              multiple
+              onChange={(e) => {
+                handleUploadVideos(e.target.files);
+                e.target.value = "";
+              }}
+              className="hidden"
+            />
             <input
               ref={fileInputRef}
               type="file"
@@ -85,6 +116,19 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               }}
               className="hidden"
             />
+            <button
+              type="button"
+              onClick={() => videoInputRef.current?.click()}
+              disabled={importingVideo}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-md border border-[#F97316]/40 bg-[#EA580C]/15 hover:bg-[#EA580C]/25 disabled:opacity-60 text-xs font-medium text-[#FDBA74] transition-colors whitespace-nowrap"
+            >
+              {importingVideo ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Video className="w-3.5 h-3.5" />
+              )}
+              <span>{importingVideo ? "Importing..." : "Import Video"}</span>
+            </button>
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
@@ -103,6 +147,12 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             </button>
           </div>
         </div>
+
+        {videoError && (
+          <div className="text-xs text-red-300 bg-red-500/10 border border-red-500/25 rounded-md px-3 py-2">
+            {videoError}
+          </div>
+        )}
 
         {/* Interactive Filter Tabs */}
         <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-[#131519] border border-white/[0.08]">
@@ -188,17 +238,33 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                         {clip.title}
                       </h3>
                       <div className="text-xs text-[#9CA3AF] font-mono tabular-nums flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                        <span>{clip.frames.length} frames</span>
-                        <span aria-hidden="true">·</span>
-                        <span>{clip.duration}s</span>
-                        <span aria-hidden="true">·</span>
-                        <span>{clip.aspectRatio}</span>
-                        {clip.interpolation && (
+                        {clip.mediaKind === "video" ? (
                           <>
+                            <span className="text-[#FB923C]">Video</span>
                             <span aria-hidden="true">·</span>
-                            <span className="text-[#FB923C]">
-                              {clip.interpolation.config.multiplier}x interpolated
+                            <span>{clip.duration}s</span>
+                            <span aria-hidden="true">·</span>
+                            <span>
+                              {clip.videoWidth && clip.videoHeight
+                                ? `${clip.videoWidth}×${clip.videoHeight}`
+                                : clip.aspectRatio}
                             </span>
+                          </>
+                        ) : (
+                          <>
+                            <span>{clip.frames.length} frames</span>
+                            <span aria-hidden="true">·</span>
+                            <span>{clip.duration}s</span>
+                            <span aria-hidden="true">·</span>
+                            <span>{clip.aspectRatio}</span>
+                            {clip.interpolation && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="text-[#FB923C]">
+                                  {clip.interpolation.config.multiplier}x interpolated
+                                </span>
+                              </>
+                            )}
                           </>
                         )}
                       </div>

@@ -22,6 +22,7 @@ import {
   createStarterTimeline,
 } from "./lib/starterData";
 import { getTimelineDuration } from "./lib/videoRenderer";
+import { importVideoFileToAsset } from "./lib/videoImport";
 import { TopBar } from "./components/TopBar";
 import { GeneratorStudio } from "./components/GeneratorStudio";
 import { PhotoStudio } from "./components/PhotoStudio";
@@ -320,24 +321,25 @@ export default function App() {
   );
 
   const addVideoAssetToTimeline = useCallback(
-    (asset: VideoClipAsset, trackId: VideoTrackId = "V1", atTime?: number) => {
+    (asset: VideoClipAsset, trackId: VideoTrackId = "V1", atTime?: number, linkedAudio?: AudioAsset) => {
       commitHistory();
       setTimeline((prev) => {
         const trackClips = prev.videoClips.filter((c) => c.trackId === trackId);
         const end = trackClips.reduce((acc, c) => Math.max(acc, c.startTime + c.duration), 0);
+        const startAt = typeof atTime === "number" ? atTime : end;
         const clip: TimelineVideoClip = {
           id: createId("tlv"),
           assetId: asset.id,
           trackId,
           name: asset.title,
-          startTime: typeof atTime === "number" ? atTime : end,
+          startTime: startAt,
           duration: asset.duration,
           trimStart: 0,
           sourceDuration: asset.duration,
           speed: 1,
           opacity: trackId === "V2" ? 0.9 : 1,
           blendMode: "source-over",
-          motion: "zoom-in",
+          motion: asset.mediaKind === "video" ? "none" : "zoom-in",
           grade: { ...DEFAULT_COLOR_GRADE },
           transitionIn: {
             type: trackClips.length > 0 ? "crossfade" : "none",
@@ -348,11 +350,41 @@ export default function App() {
           offsetY: 0,
         };
         setSelection({ kind: "video", id: clip.id });
-        return { ...prev, videoClips: [...prev.videoClips, clip] };
+
+        const matchedAudio =
+          linkedAudio ||
+          (asset.linkedAudioAssetId
+            ? audioAssets.find((a) => a.id === asset.linkedAudioAssetId)
+            : undefined);
+
+        const nextAudioClips = matchedAudio
+          ? [
+              ...prev.audioClips,
+              {
+                id: createId("tla"),
+                assetId: matchedAudio.id,
+                trackId: "A2" as AudioTrackId,
+                name: matchedAudio.title,
+                startTime: startAt,
+                duration: Math.min(asset.duration, matchedAudio.duration),
+                trimStart: 0,
+                sourceDuration: matchedAudio.duration,
+                volume: 1,
+                fadeIn: 0.05,
+                fadeOut: 0.1,
+              },
+            ]
+          : prev.audioClips;
+
+        return {
+          ...prev,
+          videoClips: [...prev.videoClips, clip],
+          audioClips: nextAudioClips,
+        };
       });
       showToast(`Added "${asset.title}" to ${trackId}`);
     },
-    [commitHistory, showToast],
+    [commitHistory, showToast, audioAssets],
   );
 
   const addAudioAssetToTimeline = useCallback(
@@ -675,12 +707,55 @@ export default function App() {
   };
 
   const handleDeleteAsset = (clipId: string) => {
+    const target = assets.find((a) => a.id === clipId);
+    if (target?.videoUrl) {
+      URL.revokeObjectURL(target.videoUrl);
+    }
+    const linkedAudioId = target?.linkedAudioAssetId;
     setAssets((prev) => prev.filter((a) => a.id !== clipId));
+    if (linkedAudioId) {
+      setAudioAssets((prev) => prev.filter((a) => a.id !== linkedAudioId));
+    }
     setTimeline((prev) => ({
       ...prev,
       videoClips: prev.videoClips.filter((c) => c.assetId !== clipId),
+      audioClips: linkedAudioId
+        ? prev.audioClips.filter((c) => c.assetId !== linkedAudioId)
+        : prev.audioClips,
     }));
     showToast("Deleted clip from library");
+  };
+
+  const handleVideoImported = (
+    clip: VideoClipAsset,
+    extractedAudio?: AudioAsset,
+    addToTimeline = false,
+    targetTrack: VideoTrackId = "V1",
+    atTime?: number,
+  ) => {
+    setAssets((prev) => [clip, ...prev]);
+    if (extractedAudio) {
+      setAudioAssets((prev) => [extractedAudio, ...prev]);
+    }
+    if (addToTimeline) {
+      addVideoAssetToTimeline(clip, targetTrack, atTime, extractedAudio);
+    } else {
+      showToast(
+        extractedAudio
+          ? `Imported "${clip.title}" with audio track`
+          : `Imported "${clip.title}"`,
+      );
+    }
+  };
+
+  const handleDropExternalVideoFile = async (trackId: VideoTrackId, time: number, file: File) => {
+    showToast(`Importing "${file.name}"...`);
+    try {
+      const { clip, audioAsset } = await importVideoFileToAsset(file);
+      handleVideoImported(clip, audioAsset, true, trackId, time);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Could not import video file.");
+    }
   };
 
   return (
@@ -724,10 +799,7 @@ export default function App() {
             setActiveTab("editor");
           }}
           onDeleteClip={handleDeleteAsset}
-          onUploadClip={(clip) => {
-            setAssets((prev) => [clip, ...prev]);
-            showToast(`Imported "${clip.title}"`);
-          }}
+          onUploadClip={(clip, audioAsset) => handleVideoImported(clip, audioAsset, false)}
           onOpenGenerator={() => setActiveTab("generate")}
         />
       )}
@@ -743,10 +815,9 @@ export default function App() {
               onAddAudioClipToTimeline={(audio) => addAudioAssetToTimeline(audio, "A1")}
               onAddTitleClipToTimeline={(preset) => addTitleClipToTimeline(preset)}
               onApplyTransitionToSelected={handleApplyTransitionToSelected}
-              onUploadVideoClip={(clip) => {
-                setAssets((prev) => [clip, ...prev]);
-                showToast(`Imported "${clip.title}"`);
-              }}
+              onUploadVideoClip={(clip, audioAsset, addToTimeline) =>
+                handleVideoImported(clip, audioAsset, addToTimeline)
+              }
               onUploadAudioAsset={(audio) => {
                 setAudioAssets((prev) => [audio, ...prev]);
                 showToast(`Uploaded audio "${audio.title}"`);
@@ -841,6 +912,7 @@ export default function App() {
             onUpdateAudioClip={updateAudioClip}
             onDropMediaOnTrack={handleDropMediaOnTrack}
             onApplyTransitionToClip={handleApplyTransitionToClip}
+            onDropExternalVideoFile={handleDropExternalVideoFile}
             onCommitHistory={commitHistory}
           />
         </main>

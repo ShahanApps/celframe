@@ -67,6 +67,122 @@ export class FrameImageCache {
   }
 }
 
+export class VideoElementCache {
+  private entries = new Map<string, { el: HTMLVideoElement; url: string }>();
+  private onReadyCallback?: () => void;
+
+  constructor(onReady?: () => void) {
+    this.onReadyCallback = onReady;
+  }
+
+  private ensureEntry(key: string, url: string): HTMLVideoElement {
+    const existing = this.entries.get(key);
+    if (existing && existing.url === url) {
+      return existing.el;
+    }
+    if (existing) {
+      existing.el.pause();
+      existing.el.removeAttribute("src");
+      existing.el.load();
+    }
+    const el = document.createElement("video");
+    el.src = url;
+    el.muted = true;
+    el.playsInline = true;
+    el.preload = "auto";
+    el.crossOrigin = "anonymous";
+    el.addEventListener("loadeddata", () => this.onReadyCallback?.());
+    el.addEventListener("seeked", () => this.onReadyCallback?.());
+    this.entries.set(key, { el, url });
+    return el;
+  }
+
+  getSynced(
+    key: string,
+    url: string,
+    targetTime: number,
+    isPlaying: boolean,
+    playbackRate: number,
+  ): HTMLVideoElement | null {
+    const el = this.ensureEntry(key, url);
+    const rate = Math.max(0.25, Math.min(4, playbackRate || 1));
+    if (Math.abs(el.playbackRate - rate) > 0.01) {
+      el.playbackRate = rate;
+    }
+
+    const dur = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : 0;
+    const clamped = dur > 0 ? Math.max(0, Math.min(dur - 0.01, targetTime)) : Math.max(0, targetTime);
+
+    if (isPlaying) {
+      if (Math.abs(el.currentTime - clamped) > 0.28) {
+        try {
+          el.currentTime = clamped;
+        } catch {
+          // ignore unbuffered seek
+        }
+      }
+      if (el.paused) {
+        el.play().catch(() => {});
+      }
+    } else {
+      if (!el.paused) {
+        el.pause();
+      }
+      if (Math.abs(el.currentTime - clamped) > 0.03 && !el.seeking) {
+        try {
+          el.currentTime = clamped;
+        } catch {
+          // ignore unbuffered seek
+        }
+      }
+    }
+
+    return el.readyState >= 2 && el.videoWidth > 0 ? el : null;
+  }
+
+  preload(clips: Array<{ key: string; url: string }>): Promise<void> {
+    return Promise.all(
+      clips.map(({ key, url }) => {
+        const el = this.ensureEntry(key, url);
+        if (el.readyState >= 2) return Promise.resolve();
+        return new Promise<void>((resolve) => {
+          const done = () => {
+            el.removeEventListener("loadeddata", done);
+            el.removeEventListener("error", done);
+            resolve();
+          };
+          el.addEventListener("loadeddata", done);
+          el.addEventListener("error", done);
+          window.setTimeout(done, 4000);
+        });
+      }),
+    ).then(() => undefined);
+  }
+
+  pauseAllExcept(activeKeys: Set<string>): void {
+    for (const [key, entry] of this.entries.entries()) {
+      if (!activeKeys.has(key) && !entry.el.paused) {
+        entry.el.pause();
+      }
+    }
+  }
+
+  pauseAll(): void {
+    for (const entry of this.entries.values()) {
+      if (!entry.el.paused) entry.el.pause();
+    }
+  }
+
+  dispose(): void {
+    for (const entry of this.entries.values()) {
+      entry.el.pause();
+      entry.el.removeAttribute("src");
+      entry.el.load();
+    }
+    this.entries.clear();
+  }
+}
+
 export function getTimelineDuration(timeline: TimelineData): number {
   let maxEnd = 0;
   for (const c of timeline.videoClips) {
@@ -123,9 +239,43 @@ function getClipFrameUrl(
   return asset.frames[idx]?.dataUrl || null;
 }
 
+type RenderableSource = HTMLImageElement | HTMLVideoElement;
+
+function getSourceDims(src: RenderableSource): { w: number; h: number } {
+  if (src instanceof HTMLVideoElement) {
+    return { w: src.videoWidth || 1280, h: src.videoHeight || 720 };
+  }
+  return { w: src.naturalWidth || 1280, h: src.naturalHeight || 720 };
+}
+
+function getClipSource(
+  clip: TimelineVideoClip,
+  asset: VideoClipAsset | undefined,
+  timelineTime: number,
+  imageCache: FrameImageCache,
+  videoCache: VideoElementCache | undefined,
+  isPlaying: boolean,
+  activeVideoKeys: Set<string>,
+): RenderableSource | null {
+  if (!asset) return null;
+
+  if (asset.mediaKind === "video" && asset.videoUrl && videoCache) {
+    const sourceTime = Math.max(0, (timelineTime - clip.startTime) * clip.speed + clip.trimStart);
+    activeVideoKeys.add(clip.id);
+    const vid = videoCache.getSynced(clip.id, asset.videoUrl, sourceTime, isPlaying, clip.speed);
+    if (vid) return vid;
+    // Fallback to nearest captured thumbnail while video buffers
+    const fallbackUrl = getClipFrameUrl(clip, asset, timelineTime);
+    return fallbackUrl ? imageCache.get(fallbackUrl) : null;
+  }
+
+  const url = getClipFrameUrl(clip, asset, timelineTime);
+  return url ? imageCache.get(url) : null;
+}
+
 function drawCoverImage(
   ctx: CanvasRenderingContext2D,
-  img: HTMLImageElement,
+  img: RenderableSource,
   width: number,
   height: number,
   clip: TimelineVideoClip,
@@ -135,7 +285,8 @@ function drawCoverImage(
   extraAlpha = 1,
 ) {
   const { scale: motionScale, tx, ty } = getMotionTransform(clip.motion, progress);
-  const imgAspect = img.naturalWidth / Math.max(1, img.naturalHeight);
+  const { w: srcW, h: srcH } = getSourceDims(img);
+  const imgAspect = srcW / Math.max(1, srcH);
   const canvasAspect = width / Math.max(1, height);
 
   let drawW = width;
@@ -298,9 +449,12 @@ export function renderTimelineFrame(
   assets: VideoClipAsset[],
   settings: ProjectSettings,
   imageCache: FrameImageCache,
+  videoCache?: VideoElementCache,
+  isPlaying = false,
 ): void {
   const assetMap = new Map(assets.map((a) => [a.id, a]));
   const trackMap = new Map(timeline.tracks.map((t) => [t.id, t]));
+  const activeVideoKeys = new Set<string>();
 
   ctx.save();
   ctx.fillStyle = settings.backgroundColor || "#050607";
@@ -326,8 +480,15 @@ export function renderTimelineFrame(
     const progress = localT / Math.max(0.01, activeClip.duration);
 
     const activeAsset = assetMap.get(activeClip.assetId);
-    const activeUrl = getClipFrameUrl(activeClip, activeAsset, time);
-    const activeImg = activeUrl ? imageCache.get(activeUrl) : null;
+    const activeImg = getClipSource(
+      activeClip,
+      activeAsset,
+      time,
+      imageCache,
+      videoCache,
+      isPlaying,
+      activeVideoKeys,
+    );
 
     const trans = activeClip.transitionIn;
     const transDur = trans.type !== "none" ? Math.min(trans.duration, activeClip.duration * 0.6) : 0;
@@ -335,11 +496,18 @@ export function renderTimelineFrame(
     const tProgress = inTransition ? localT / transDur : 1;
 
     if (inTransition && activeImg) {
-      const prevUrl =
+      const prevImg =
         prevClip && assetMap.has(prevClip.assetId)
-          ? getClipFrameUrl(prevClip, assetMap.get(prevClip.assetId), prevClip.startTime + prevClip.duration - 0.01)
+          ? getClipSource(
+              prevClip,
+              assetMap.get(prevClip.assetId),
+              prevClip.startTime + prevClip.duration - 0.01,
+              imageCache,
+              videoCache,
+              false,
+              activeVideoKeys,
+            )
           : null;
-      const prevImg = prevUrl ? imageCache.get(prevUrl) : null;
 
       if (trans.type === "dip-black") {
         if (tProgress < 0.5 && prevImg && prevClip) {
@@ -442,6 +610,7 @@ export function renderTimelineFrame(
     ctx.fillRect(0, height - barHeight, width, barHeight);
   }
 
+  videoCache?.pauseAllExcept(activeVideoKeys);
   ctx.restore();
 }
 
@@ -484,17 +653,24 @@ export async function exportTimelineToWebM(
     throw new Error("Unable to initialize export canvas.");
   }
 
-  // Preload every frame used by the timeline so zero frames flash blank
+  // Preload every frame & native video used by the timeline so zero frames flash blank
   const cache = new FrameImageCache();
+  const videoCache = new VideoElementCache();
   const frameUrls = new Set<string>();
+  const videoEntries: Array<{ key: string; url: string }> = [];
   const assetMap = new Map(assets.map((a) => [a.id, a]));
   for (const clip of timeline.videoClips) {
     const asset = assetMap.get(clip.assetId);
-    if (asset) {
-      asset.frames.forEach((f) => frameUrls.add(f.dataUrl));
+    if (!asset) continue;
+    asset.frames.forEach((f) => frameUrls.add(f.dataUrl));
+    if (asset.mediaKind === "video" && asset.videoUrl) {
+      videoEntries.push({ key: clip.id, url: asset.videoUrl });
     }
   }
-  await cache.preload(Array.from(frameUrls));
+  await Promise.all([
+    cache.preload(Array.from(frameUrls)),
+    videoCache.preload(videoEntries),
+  ]);
 
   const videoStream = canvas.captureStream(options.fps);
   const tracks: MediaStreamTrack[] = [...videoStream.getVideoTracks()];
@@ -580,7 +756,7 @@ export async function exportTimelineToWebM(
   });
 
   // Paint initial frame before starting
-  renderTimelineFrame(ctx, width, height, 0, timeline, assets, settings, cache);
+  renderTimelineFrame(ctx, width, height, 0, timeline, assets, settings, cache, videoCache, false);
   recorder.start(250);
 
   const startWall = performance.now();
@@ -594,7 +770,7 @@ export async function exportTimelineToWebM(
 
       const elapsed = (performance.now() - startWall) / 1000;
       const t = Math.min(totalDuration, elapsed);
-      renderTimelineFrame(ctx, width, height, t, timeline, assets, settings, cache);
+      renderTimelineFrame(ctx, width, height, t, timeline, assets, settings, cache, videoCache, true);
       onProgress?.({
         progress: Math.min(1, t / totalDuration),
         currentTime: t,
@@ -615,7 +791,8 @@ export async function exportTimelineToWebM(
 
   const blob = await stopped;
 
-  // Cleanup audio context
+  // Cleanup audio & video elements
+  videoCache.dispose();
   audioSources.forEach((s) => {
     try {
       s.stop();

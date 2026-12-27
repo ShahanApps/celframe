@@ -64,6 +64,7 @@ interface TimelineProps {
     },
   ) => void;
   onApplyTransitionToClip: (clipId: string, type: TransitionType) => void;
+  onDropExternalVideoFile?: (trackId: VideoTrackId, time: number, file: File) => void;
   onCommitHistory: () => void;
   height?: number;
 }
@@ -120,6 +121,7 @@ export const Timeline: React.FC<TimelineProps> = ({
   onUpdateAudioClip,
   onDropMediaOnTrack,
   onApplyTransitionToClip,
+  onDropExternalVideoFile,
   onCommitHistory,
   height = 312,
 }) => {
@@ -325,6 +327,19 @@ export const Timeline: React.FC<TimelineProps> = ({
   ) => {
     e.preventDefault();
     setDropHoverTrack(null);
+
+    if (e.dataTransfer.files && e.dataTransfer.files.length > 0 && onDropExternalVideoFile) {
+      const vid = Array.from(e.dataTransfer.files).find(
+        (f) => f.type.startsWith("video/") || /\.(mp4|webm|mov|m4v|ogv|ogg)$/i.test(f.name),
+      );
+      if (vid) {
+        const targetTrack: VideoTrackId = trackId === "V2" ? "V2" : "V1";
+        const t = applySnap(clientXToTime(e.clientX));
+        onDropExternalVideoFile(targetTrack, t, vid);
+        return;
+      }
+    }
+
     const raw = e.dataTransfer.getData("application/x-celframe");
     if (!raw) return;
     try {

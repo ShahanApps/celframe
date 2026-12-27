@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import type { ProjectSettings, TimelineData, VideoClipAsset } from "../types";
 import { formatTimecode, getAspectDimensions } from "../types";
-import { FrameImageCache, renderTimelineFrame } from "../lib/videoRenderer";
+import { FrameImageCache, VideoElementCache, renderTimelineFrame } from "../lib/videoRenderer";
 
 interface ProgramMonitorProps {
   timeline: TimelineData;
@@ -51,12 +51,30 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
   const [showGuides, setShowGuides] = useState(false);
   const [cacheVersion, setCacheVersion] = useState(0);
   const cacheRef = useRef<FrameImageCache | null>(null);
+  const videoCacheRef = useRef<VideoElementCache | null>(null);
 
   if (!cacheRef.current) {
     cacheRef.current = new FrameImageCache(() => {
       setCacheVersion((v) => v + 1);
     });
   }
+  if (!videoCacheRef.current) {
+    videoCacheRef.current = new VideoElementCache(() => {
+      setCacheVersion((v) => v + 1);
+    });
+  }
+
+  useEffect(() => {
+    return () => {
+      videoCacheRef.current?.dispose();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isPlaying) {
+      videoCacheRef.current?.pauseAll();
+    }
+  }, [isPlaying]);
 
   const dims = getAspectDimensions(settings.aspectRatio);
 
@@ -85,8 +103,10 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
       assets,
       settings,
       cacheRef.current,
+      videoCacheRef.current || undefined,
+      isPlaying,
     );
-  }, [currentTime, timeline, assets, settings, cacheVersion, dims.width, dims.height, canvasRef]);
+  }, [currentTime, timeline, assets, settings, cacheVersion, dims.width, dims.height, canvasRef, isPlaying]);
 
   const frameStep = 1 / Math.max(1, settings.exportFps);
 
