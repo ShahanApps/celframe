@@ -1,0 +1,6 @@
+{
+  "name": "CelFrame",
+  "description": "Free-model frame-by-frame video generation studio with optical-flow interpolation and a multi-track timeline video editor.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
