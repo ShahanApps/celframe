@@ -23,6 +23,7 @@ import {
   getAspectDimensions,
 } from "../types";
 import { rasterizeSvgToPng } from "../lib/svgRasterizer";
+import { postJson } from "../lib/api";
 
 interface PhotoStudioProps {
   photos: GeneratedPhoto[];
@@ -158,13 +159,11 @@ export const PhotoStudio: React.FC<PhotoStudioProps> = ({
     setEnhancing(true);
     setErrorMsg(null);
     try {
-      const resp = await fetch("/api/generate/enhance-prompt", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt, style, model }),
-      });
-      const data = await resp.json();
-      if (!resp.ok) throw new Error(data.error || "Unable to enhance prompt.");
+      const data = await postJson<{ prompt: string }>(
+        "/api/generate/enhance-prompt",
+        { prompt, style, model },
+        "Unable to enhance prompt.",
+      );
       setPrompt(data.prompt);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Failed to enhance prompt.");
@@ -200,21 +199,22 @@ export const PhotoStudio: React.FC<PhotoStudioProps> = ({
     setErrorMsg(null);
 
     try {
-      const resp = await fetch("/api/generate/photo", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      const data = await postJson<{
+        svg: string;
+        width: number;
+        height: number;
+        title?: string;
+      }>(
+        "/api/generate/photo",
+        {
           model,
           aspectRatio,
           style,
           prompt: inputMode === "text" ? prompt : undefined,
           jsonSpec: inputMode === "json" ? parsedJson.data : undefined,
-        }),
-      });
-      const data = await resp.json();
-      if (!resp.ok) {
-        throw new Error(data.error || "Photo generation failed.");
-      }
+        },
+        "Photo generation failed.",
+      );
 
       const rawPng = await rasterizeSvgToPng(data.svg, data.width, data.height);
       const finalPng = await applyPostProcess(

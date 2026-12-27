@@ -34,6 +34,7 @@ import {
 } from "../types";
 import { rasterizeSvgToPng } from "../lib/svgRasterizer";
 import { drawFlowVectorField, interpolateClipFrames } from "../lib/interpolation";
+import { postJson } from "../lib/api";
 
 interface GeneratorStudioProps {
   onClipCreated: (clip: VideoClipAsset, addToTimeline: boolean) => void;
@@ -233,15 +234,11 @@ export const GeneratorStudio: React.FC<GeneratorStudioProps> = ({
     setEnhancing(true);
     setErrorMsg(null);
     try {
-      const resp = await fetch("/api/generate/enhance-prompt", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt, style, model }),
-      });
-      const data = await resp.json();
-      if (!resp.ok) {
-        throw new Error(data.error || "Unable to enhance prompt.");
-      }
+      const data = await postJson<{ prompt: string }>(
+        "/api/generate/enhance-prompt",
+        { prompt, style, model },
+        "Unable to enhance prompt.",
+      );
       setPrompt(data.prompt);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Failed to enhance prompt.");
@@ -264,10 +261,9 @@ export const GeneratorStudio: React.FC<GeneratorStudioProps> = ({
     previousSummary: string,
     signal: AbortSignal,
   ): Promise<GeneratedFrame> => {
-    const resp = await fetch("/api/generate/frame", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
+    const data = await postJson<{ svg: string; width: number; height: number }>(
+      "/api/generate/frame",
+      {
         model,
         aspectRatio,
         style,
@@ -279,13 +275,10 @@ export const GeneratorStudio: React.FC<GeneratorStudioProps> = ({
         subjectPosition: plan.subjectPosition,
         styleBible: bible,
         previousSummary,
-      }),
+      },
+      `Frame ${plan.index + 1} failed to generate.`,
       signal,
-    });
-    const data = await resp.json();
-    if (!resp.ok) {
-      throw new Error(data.error || `Frame ${plan.index + 1} failed to generate.`);
-    }
+    );
     const pngDataUrl = await rasterizeSvgToPng(data.svg, data.width, data.height);
     return {
       id: createId("kf"),
@@ -345,16 +338,16 @@ export const GeneratorStudio: React.FC<GeneratorStudioProps> = ({
     setProgressValue(15);
 
     try {
-      const resp = await fetch("/api/generate/storyboard", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt, style, aspectRatio, frameCount, model }),
-        signal: controller.signal,
-      });
-      const data = await resp.json();
-      if (!resp.ok) {
-        throw new Error(data.error || "Could not create storyboard plan.");
-      }
+      const data = await postJson<{
+        clipTitle: string;
+        styleBible: StyleBible;
+        frames: StoryboardFramePlan[];
+      }>(
+        "/api/generate/storyboard",
+        { prompt, style, aspectRatio, frameCount, model },
+        "Could not create storyboard plan.",
+        controller.signal,
+      );
       setClipTitle(data.clipTitle);
       setStyleBible(data.styleBible);
       setPlanFrames(data.frames);
@@ -368,6 +361,7 @@ export const GeneratorStudio: React.FC<GeneratorStudioProps> = ({
     } catch (err) {
       if ((err as Error)?.name === "AbortError") return;
       setPhase("error");
+      setStatusMessage("");
       setErrorMsg(err instanceof Error ? err.message : "Storyboard planning failed.");
     }
   };
@@ -429,16 +423,16 @@ export const GeneratorStudio: React.FC<GeneratorStudioProps> = ({
       } else if (!reuseExistingPlan || plans.length === 0) {
         setPhase("planning");
         setStatusMessage(`Directing storyboard with ${FREE_MODEL_LIST.find((m) => m.id === model)?.name}...`);
-        const sbResp = await fetch("/api/generate/storyboard", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ prompt, style, aspectRatio, frameCount, model }),
-          signal: controller.signal,
-        });
-        const sbData = await sbResp.json();
-        if (!sbResp.ok) {
-          throw new Error(sbData.error || "Failed to generate storyboard.");
-        }
+        const sbData = await postJson<{
+          clipTitle: string;
+          styleBible: StyleBible;
+          frames: StoryboardFramePlan[];
+        }>(
+          "/api/generate/storyboard",
+          { prompt, style, aspectRatio, frameCount, model },
+          "Failed to generate storyboard.",
+          controller.signal,
+        );
         currentTitle = sbData.clipTitle;
         currentBible = sbData.styleBible;
         plans = sbData.frames;
@@ -488,6 +482,7 @@ export const GeneratorStudio: React.FC<GeneratorStudioProps> = ({
     } catch (err) {
       if ((err as Error)?.name === "AbortError") return;
       setPhase("error");
+      setStatusMessage("");
       setErrorMsg(err instanceof Error ? err.message : "Frame generation failed.");
     }
   };

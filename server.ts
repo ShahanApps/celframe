@@ -488,6 +488,18 @@ RULES:
   }
 });
 
+// Ensure unknown API routes and body-parser errors always return JSON, never HTML.
+app.all("/api/*", (_req, res) => {
+  res.status(404).json({ error: "API route not found." });
+});
+
+app.use((err: Error & { status?: number; type?: string }, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  const status = typeof err.status === "number" ? err.status : 500;
+  res.status(status).json({
+    error: err.type === "entity.too.large" ? "Request payload is too large." : err.message || "Unexpected server error.",
+  });
+});
+
 async function startServer() {
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import("vite");

@@ -24,6 +24,7 @@ import {
 } from "../types";
 import { drawFlowVectorField, interpolateClipFrames } from "../lib/interpolation";
 import { rasterizeSvgToPng } from "../lib/svgRasterizer";
+import { postJson } from "../lib/api";
 
 interface InspectorProps {
   timeline: TimelineData;
@@ -176,10 +177,9 @@ export const Inspector: React.FC<InspectorProps> = ({
     setRegenFrameIdx(frameIdx);
     setInterpError(null);
     try {
-      const resp = await fetch("/api/generate/frame", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      const data = await postJson<{ svg: string; width: number; height: number }>(
+        "/api/generate/frame",
+        {
           model: regenModel,
           aspectRatio: selectedAsset.aspectRatio,
           style: selectedAsset.style,
@@ -188,10 +188,9 @@ export const Inspector: React.FC<InspectorProps> = ({
           title: kf.title,
           visualPrompt: kf.prompt,
           styleBible: selectedAsset.styleBible,
-        }),
-      });
-      const data = await resp.json();
-      if (!resp.ok) throw new Error(data.error || "Failed to regenerate frame.");
+        },
+        "Failed to regenerate frame.",
+      );
       const pngDataUrl = await rasterizeSvgToPng(data.svg, data.width, data.height);
       const updatedOriginals = selectedAsset.originalFrames.map((f, i) =>
         i === frameIdx ? { ...f, dataUrl: pngDataUrl, svg: data.svg, model: regenModel } : f,
